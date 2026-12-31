@@ -1,0 +1,19 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: node build.js && git diff --exit-code -- index.html
+      - run: node --test test.js
+      - run: node cli.js "Clock conflict"
+      - name: Smoke test the offline explorer in Chrome
+        run: |
+          google-chrome --headless --disable-gpu --dump-dom "file://$PWD/index.html" > "$RUNNER_TEMP/demo.html"
+          grep -F 'id="fixed" class="bad">Impossible' "$RUNNER_TEMP/demo.html"
+          grep -F 'id="loose" class="">±4 ms' "$RUNNER_TEMP/demo.html"
