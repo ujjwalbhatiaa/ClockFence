@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="405" viewBox="0 0 1080 405" role="img" aria-labelledby="title desc">
+<title id="title">One register. Two incompatible clock corrections.</title>
+<desc id="desc">B must read zero before A writes one. A must read one before B writes two. B needs to move both eight milliseconds earlier and eight milliseconds later relative to A.</desc>
+<rect width="1080" height="405" rx="18" fill="#102f32"/>
+<g font-family="system-ui, sans-serif" fill="#fafaf3">
+<text x="42" y="51" font-size="26" font-weight="600">ClockFence</text>
+<text x="1035" y="49" text-anchor="end" font-family="monospace" font-size="16" fill="#b3cdc3">TRACE 01   /   INITIAL VALUE 0   /   TIME IN MS</text>
+<path d="M42 73H1038 M42 281H1038" stroke="#466263"/>
+<g stroke="#314f50" stroke-dasharray="4 4"><path d="M170 110v150M310 110v150M450 110v150M590 110v150M730 110v150M870 110v150M1010 110v150"/></g>
+<g fill="#c2dad1" font-family="monospace" font-size="16" text-anchor="middle">
+<text x="170" y="102">0</text><text x="310" y="102">4</text><text x="450" y="102">8</text><text x="590" y="102">12</text><text x="730" y="102">16</text><text x="870" y="102">20</text><text x="1010" y="102">24</text>
+</g>
+<path d="M170 147H1010M170 230H1010" stroke="#668381"/>
+<g font-size="19"><text x="42" y="153">Client A</text><text x="42" y="236">Client B</text></g>
+<g fill="#ffa568"><rect x="205" y="130" width="35" height="34" rx="5"/><rect x="625" y="213" width="35" height="34" rx="5"/></g>
+<g fill="#75dcc5"><rect x="940" y="130" width="35" height="34" rx="5"/><rect x="520" y="213" width="35" height="34" rx="5"/><rect x="555" y="213" width="35" height="34" rx="5" stroke="#102f32" stroke-width="2"/></g>
+<g font-family="monospace" font-weight="bold" font-size="17" text-anchor="middle" fill="#122c32">
+<text x="222" y="153">W1</text><text x="642" y="236">W2</text><text x="957" y="153">R1</text><text x="537" y="236">R0</text><text x="572" y="236">R1</text></g>
+<g stroke="#d0e3dc" stroke-width="2" fill="none"><path d="M520 196H240m12 -7-12 7 12 7 M660 196H940m-12 -7 12 7-12 7"/></g>
+<g font-size="16" text-anchor="middle" fill="#d0e3dc"><text x="380" y="181">B needs to move ≥ 8 ms earlier</text><text x="800" y="181">B needs to move ≥ 8 ms later</text></g>
+<g font-family="monospace" font-size="15" fill="#c2dad1"><text x="42" y="318">ONE CLOCK SHIFT PER CLIENT</text><text x="550" y="318">INDEPENDENT OPERATION WINDOWS</text></g>
+<g font-size="33" font-weight="600"><text x="40" y="366" fill="#ffa568">Impossible</text><text x="548" y="366" fill="#75dcc5">Feasible at ±4 ms</text></g>
+</g></svg>

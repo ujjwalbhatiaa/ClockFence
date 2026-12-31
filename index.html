@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ClockFence • Trace explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:#142e32;font:16px/1.5 system-ui,sans-serif;--pine:#145f59;--fire:#ad401a;--line:#ced6d2}
+main{width:min(1080px,93%);margin:0 auto;padding:20px 0 36px}
+header,.row,nav,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:17px;border-bottom:1px solid var(--line)}
+b.brand{font-size:21px;letter-spacing:-.9px}b.brand:before{content:'◴';color:var(--fire);font-size:26px;margin-right:8px}
+small,.tag,button,select,output,textarea{font:13px/1.5 ui-monospace,monospace}
+.tag{font-size:12px;letter-spacing:1px;text-transform:uppercase}
+h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.055em;font-weight:620;line-height:1.1;margin:30px 0 9px}
+p{color:#456162;margin:0 0 18px}button,select{background:#fff;color:inherit;border:1px solid #95aca9;border-radius:7px;padding:9px 13px;cursor:pointer}
+button:hover,select:hover{border-color:#145f59}button[aria-pressed=true],#run{color:white;background:var(--pine)}
+nav{margin:20px 0 14px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article,section{background:#fff;border-radius:14px;border:1px solid var(--line);padding:20px}
+article{display:grid;gap:6px}strong{font-size:30px;color:var(--pine);letter-spacing:-1px}.bad{color:var(--fire)}
+small{display:block;color:#465f63}section{margin:14px 0}h2{font-size:19px;font-weight:620;letter-spacing:-.5px;margin:0}
+.controls{justify-content:start;gap:7px}svg{display:block;width:100%;min-width:600px}
+svg text{font:13px ui-monospace,monospace;fill:#28454c}.scroll{overflow-x:auto}
+input{width:100%;accent-color:var(--pine);margin:18px 0 9px}#note{margin:15px 0 0;border-left:3px solid #df8053;background:#faf3ea;padding:12px;color:#583324}
+#detail{display:block;margin-top:12px;font-size:14px;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+textarea{margin:10px 0;width:100%;min-height:225px;border-radius:8px;padding:12px;background:#102e33;color:#e3f0e9}
+summary{cursor:pointer;color:var(--pine);font-weight:600}
+footer{font-size:14px;color:#4b6767}#err{color:var(--fire)}
+@media(max-width:660px){.cards{grid-template-columns:1fr}article,section{padding:14px}strong{font-size:24px}header .tag{font-size:10px}.row{gap:6px}}
+</style>
+<main>
+<header><b class="brand">ClockFence</b><span class="tag">Distributed systems / Trace explorer</span></header>
+<h1>Can clock skew explain this read?</h1>
+<p>Replay one register, starting at zero. Compare a single correction per client with a separate timing allowance for each operation.</p>
+<nav><label>Example &nbsp;<select id="examples"></select></label><span class="tag" id="size"></span></nav>
+<div class="cards">
+<article><span class="tag">One offset per client</span><strong id="fixed"></strong><small id="fs"></small></article>
+<article><span class="tag">Independent windows</span><strong id="loose"></strong><small id="ls"></small></article>
+</div>
+<section>
+<div class="row"><h2>Operation timeline</h2><div class="controls">
+<button id="raw">Recorded</button><button id="rigid">Fixed</button><button id="free">Independent</button></div></div>
+<div class="scroll"><svg id="plot" role="img" aria-label="Operation intervals by client and time"></svg></div>
+<small>Dashed outline = recorded time · solid bar = selected interval · dot = chosen point · units in ms</small>
+<div id="player"><input id="step" type="range" min="1" value="1" aria-label="Replay step"><div class="row"><output id="event"></output><button id="next">Next step →</button></div></div>
+<div id="detail"></div>
+<p id="note"></p>
+</section>
+<section><details id="custom"><summary>Analyze your own JSON trace</summary>
+<p>Use integer milliseconds and sequential operations within each client. Keep the sample small. All analysis stays in this tab.</p>
+<textarea id="trace" spellcheck="false" aria-label="JSON trace"></textarea>
+<div class="row"><button id="run">Analyze trace</button><small id="err" role="alert"></small></div>
+</details></section>
+<footer>Minimum radius is the smallest ± allowance in whole milliseconds. A feasible order is one possible explanation. The actual clock offsets remain unknown. A search that runs out of states reports “Unknown”.</footer>
+</main>
+<script>
+/* ClockFence: exact bounded search for a single read/write register.
+ * Shared by the command line, test suite and offline explorer.
+ */
+'use strict';
+const ClockFence = (() => {
+  function parse(trace) {
+    if (!Array.isArray(trace) || !trace.length || trace.length > 48)
+      throw Error('Supply an array of 1–48 operations.');
+    const groups = new Map();
+    trace.forEach((op, i) => {
+      if (!op || typeof op.client !== 'string' || !/^[A-Za-z0-9_-]{1,16}$/.test(op.client)
+          || !['read','write'].includes(op.kind) || !Number.isSafeInteger(op.value)
+          || ![op.start,op.end].every(t => Number.isInteger(t) && t >= 0 && t <= 1e9)
+          || op.start > op.end)
+        throw Error('Invalid client, kind, value or interval at row ' + (i+1));
+      if (!groups.has(op.client)) groups.set(op.client, []);
+      const list = groups.get(op.client);
+      if (list.length && list[list.length-1].end > op.start)
+        throw Error('Client ' + op.client + ' must be sequential and locally ordered.');
+      list.push({...op, index:i});
+    });
+    if (groups.size > 8) throw Error('At most 8 clients.');
+    return {names:[...groups.keys()], queues:[...groups.values()]};
+  }
+
+  // d[i][j] is the tightest known upper bound on offset[j] - offset[i].
+  // Add u -> v of weight w to a closed matrix. An improving simple path
+  // uses this edge once. A negative return cycle makes the order impossible.
+  function tighten(d, u, v, w) {
+    if (w >= d[u][v]) return d;
+    if (d[v][u] + w < 0) return null;
+    return d.map((row, i) => row.map((old, j) =>
+      Math.min(old, d[i][u] + w + d[v][j])));
+  }
+
+  function solve(trace, {limit=100000, independent=false}={}) {
+    const {names,queues}=parse(trace), n=names.length;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000000)
+      throw Error('Search budget must be an integer from 1 to 1000000.');
+    const pos=Array(n).fill(0), order=[], seen=new Set();
+    const initial=names.map((_,i)=>names.map((_,j)=>i===j ? 0 : Infinity));
+    let best=Infinity, witness=null, exhausted=false;
+    const stats={expanded:0, cycles:0, dominated:0, repeated:0, blocked:0};
+
+    function visit(value, d, lower, latest) {
+      if (lower >= best) { stats.dominated++; return; }
+      if (order.length === trace.length) {
+        best=lower;
+        const offsets=independent ? null : names.map((_,j)=>
+          best + Math.min(...d.map(row=>row[j])));
+        let point=-Infinity;
+        const steps=order.map(i=>{
+          const op=trace[i], shift=independent ? -best : offsets[names.indexOf(op.client)];
+          point=Math.max(point,op.start+shift);
+          return {index:i, point};
+        });
+        witness={radius:best, offsets:offsets && Object.fromEntries(names.map((name,i)=>[name,offsets[i]])), steps};
+        return;
+      }
+      // The same positions and value can have different clock constraints.
+      // Compare the entire closure, never just a subset of completed requests.
+      const key=pos.join(',')+'|'+value+'|'+(independent ? lower : d.join(';'));
+      if (seen.has(key)) { stats.repeated++; return; }
+      if (stats.expanded>=limit) { exhausted=true; return; }
+      seen.add(key);
+      stats.expanded++;
+      const options=[];
+      for (let c=0;c<n;c++) {
+        const op=queues[c][pos[c]];
+        if (!op) continue;
+        if (op.kind==='read' && op.value!==value) { stats.blocked++; continue; }
+        let next=d, bound=lower;
+        if (independent) {
+          // Widen both endpoints independently by the same global radius.
+          bound=Math.max(bound, Math.ceil((latest-op.end)/2));
+        } else {
+          // Every prior start must fit before this end. For each client
+          // the last consumed operation has the greatest local start.
+          for (let i=0;i<n && next;i++) {
+            if (pos[i]) next=tighten(next,c,i,op.end-queues[i][pos[i]-1].start);
+          }
+          if (!next) { stats.cycles++; continue; }
+          if (next!==d) for (const row of next)
+            bound=Math.max(bound, Math.ceil(-Math.min(...row)/2));
+        }
+        options.push({op,c,next,bound});
+      }
+      options.sort((a,b)=>a.bound-b.bound || a.op.end-b.op.end);
+      for (const {op,c,next,bound} of options) {
+        if (exhausted || best===0) return;
+        pos[c]++; order.push(op.index);
+        visit(op.kind==='write'?op.value:value,next,bound,Math.max(latest,op.start));
+        order.pop(); pos[c]--;
+      }
+    }
+    visit(0,initial,0,-Infinity);
+    return {model:independent?'independent':'fixed',
+      status:exhausted?'unknown':witness?'optimal':'impossible',witness,stats};
+  }
+
+  // Replay a certificate without consulting the search graph.
+  function verify(trace, result) {
+    const {names,queues}=parse(trace);
+    const w=result.witness, fixed=result.model==='fixed';
+    if (!w || !['fixed','independent'].includes(result.model)
+        || !Number.isSafeInteger(w.radius) || w.radius<0 || !Array.isArray(w.steps)
+        || w.steps.length!==trace.length) return false;
+    if (fixed && !names.every(c=>Number.isSafeInteger(w.offsets?.[c]) &&
+        Math.abs(w.offsets[c])<=w.radius)) return false;
+    let last=-Infinity, value=0;
+    for (const step of w.steps) {
+      if (!step || !Number.isInteger(step.index) || !Number.isSafeInteger(step.point)) return false;
+      const {index,point}=step, op=trace[index];
+      if (!op || queues[names.indexOf(op.client)].shift()?.index!==index) return false;
+      const a=fixed?w.offsets[op.client]:-w.radius, b=fixed?a:w.radius;
+      if (point<last || point<op.start+a || point>op.end+b) return false;
+      if (op.kind==='read' && op.value!==value) return false;
+      last=point;
+      value=op.value;
+    }
+    return true;
+  }
+  return {solve,verify};
+})();
+if (typeof module!=='undefined') module.exports=ClockFence;
+
+const examples={"Clock conflict":[{"client":"A","kind":"write","value":1,"start":1,"end":2},{"client":"B","kind":"read","value":0,"start":10,"end":11},{"client":"B","kind":"read","value":1,"start":11,"end":12},{"client":"B","kind":"write","value":2,"start":13,"end":14},{"client":"A","kind":"read","value":1,"start":22,"end":23}],"Alternate order":[{"client":"A","kind":"write","value":1,"start":1,"end":2},{"client":"B","kind":"read","value":0,"start":10,"end":11},{"client":"B","kind":"write","value":2,"start":13,"end":14},{"client":"A","kind":"read","value":1,"start":22,"end":23}],"Stale read":[{"client":"A","kind":"write","value":1,"start":1,"end":2},{"client":"B","kind":"read","value":0,"start":10,"end":11},{"client":"A","kind":"write","value":2,"start":13,"end":14},{"client":"B","kind":"read","value":2,"start":24,"end":25}],"Overlapping operations":[{"client":"P","kind":"write","value":2,"start":1,"end":12},{"client":"Q","kind":"write","value":1,"start":4,"end":6},{"client":"R","kind":"read","value":1,"start":5,"end":8},{"client":"Q","kind":"read","value":2,"start":10,"end":14}],"Unwritten value":[{"client":"P","kind":"write","value":1,"start":3,"end":6},{"client":"Q","kind":"read","value":9,"start":5,"end":10}]};
+const el=id=>document.getElementById(id);
+const choices=Object.keys(examples);
+let trace, results, selected, label;
+for(const name of choices) el('examples').add(new Option(name,name));
+el('examples').add(new Option('Custom trace','Custom'));
+function analyze(input,name) {
+  const pair=[false,true].map(independent=>ClockFence.solve(input,{independent,limit:15000}));
+  for(const r of pair) if(r.witness && !ClockFence.verify(input,r)) throw Error('Invalid certificate');
+  trace=input; label=name; results=pair;
+  el('size').textContent=trace.length+' operations / '+new Set(trace.map(o=>o.client)).size+' clients';
+  el('err').textContent='';
+  el('examples').value=name;
+  pair.forEach(({status,witness,stats},i)=>{
+    const title=el(i?'loose':'fixed');
+    title.textContent=status==='unknown'?'Unknown':!witness?'Impossible':witness.radius?'±'+witness.radius+' ms':'No shift needed';
+    title.className=witness?'':'bad';
+    el(i?'ls':'fs').textContent=stats.expanded+' states explored · '+(status==='unknown'?'limit reached':witness?'order verified':'no feasible order');
+  });
+  select(pair[0].witness?0:pair[1].witness?1:-1);
+}
+function select(mode) {
+  selected=mode;
+  ['raw','rigid','free'].forEach((id,i)=>el(id).setAttribute('aria-pressed',String(mode===i-1)));
+  el('step').max=trace.length;
+  el('step').value=1;
+  render();
+}
+function render(){
+  const r=results[selected], w=r?.witness;
+  const step=+el('step').value-1, current=w?.steps[step];
+  const rows=trace.map(o=>{
+    const shift=w?.offsets?.[o.client];
+    return [o.start+(shift??-(w?.radius||0)),o.end+(shift??(w?.radius||0))];
+  });
+  const low=Math.min(...rows.map(a=>a[0]),...trace.map(o=>o.start));
+  const high=Math.max(...rows.map(a=>a[1]),...trace.map(o=>o.end),low+1);
+  const x=t=>180+680*(t-low)/(high-low), height=trace.length*39+58;
+  const plot=el('plot');
+  plot.setAttribute('viewBox','0 0 900 '+height);
+  let svg='';
+  for(let j=0;j<=5;j++){
+    const t=low+(high-low)*j/5, v=x(t);
+    svg+='<path d="M'+v+' 29V'+(height-8)+'" stroke="#dae1df"/><text x="'+v+'" y="20" text-anchor="middle">'+Number(t.toFixed(1))+'</text>';
+  }
+  trace.forEach((o,i)=>{
+    const y=49+39*i, [a,b]=rows[i], color=o.kind==='read'?'#197369':'#c45b2d';
+    const k=w?.steps.findIndex(s=>s.index===i);
+    if(current?.index===i) svg+='<rect x="0" y="'+(y-17)+'" width="900" height="34" rx="7" fill="#e4f2ec"/>';
+    const text=o.client+'  '+(o.kind==='read'?'R':'W')+'('+o.value+')';
+    const box=(a,b,dy,h,style)=>'<rect x="'+x(a)+'" y="'+(y-dy)+'" width="'+Math.max(2,x(b)-x(a))+'" height="'+h+'" rx="3" '+style+'/>';
+    svg+='<text x="7" y="'+(y+4)+'" textLength="'+Math.min(155,text.length*8)+'" lengthAdjust="spacingAndGlyphs">'+text+'</text>';
+    svg+=box(o.start,o.end,12,24,'fill="none" stroke="#607778" stroke-dasharray="3 3"');
+    svg+=box(a,b,7,14,'fill="'+color+'" opacity="'+(!w||k<=step?1:0.28)+'"');
+    if(w && k<=step) svg+='<circle cx="'+x(w.steps[k].point)+'" cy="'+y+'" r="6" stroke="white" stroke-width="2" fill="#152e32"/>';
+  });
+  plot.innerHTML=svg;
+  el('player').hidden=!w;
+  el('detail').textContent=w?.offsets?'Offsets in ms   '+Object.entries(w.offsets).map(([c,t])=>c+' '+(t>0?'+':'')+t).join('   /   '):
+    w?'Each window expands by '+w.radius+' ms on both ends.':r?'Showing recorded times. No witness available.':'Recorded intervals before correction.';
+  if(current){
+    const op=trace[current.index];
+    el('event').textContent=(step+1)+' / '+trace.length+' · '+current.point+' ms · '+op.client+' '+op.kind+' '+op.value+' · register = '+op.value;
+    el('next').textContent=step+1===trace.length?'Restart ↺':'Next step →';
+  }
+  const notes={
+    'Clock conflict':'B must read 0 before A writes 1. Later A must still read 1 before B writes 2. Those requirements put B at least 8 ms behind A and at least 8 ms ahead. Try Alternate order to remove one read.',
+    'Alternate order':'Without B’s read of 1, B can write 2 before A writes 1. A relative shift of 11 ms makes those calls touch. Two integer offsets need a radius of 6 ms.',
+    'Stale read':'A moves forward by 4 ms and B moves back by 4 ms. The first read and write meet at 6 ms. Their order at the tie matters.',
+    'Overlapping operations':'The first write starts early but can take effect after the read of 1. Operation intervals overlap, so start order alone is misleading.',
+    'Unwritten value':'Nothing writes 9 and the initial value is 0. No timing adjustment can produce that read.'
+  };
+  el('note').textContent=notes[label]||'The solver preserves local program order. Switch models to see what changes under a different timing assumption.';
+}
+function loadExample(){
+  const key=el('examples').value;
+  if(key==='Custom'){el('custom').open=true;el('examples').value=label;el('trace').focus();return;}
+  el('trace').value=JSON.stringify(examples[key],null,2);
+  analyze(examples[key],key);
+}
+el('examples').onchange=loadExample;
+el('run').onclick=()=>{try{analyze(JSON.parse(el('trace').value),'Custom');}catch(e){el('err').textContent=e.message+' Previous results retained.';}};
+el('next').onclick=()=>{el('step').value=+el('step').value%trace.length+1;render();};
+el('step').oninput=render;
+['raw','rigid','free'].forEach((id,i)=>el(id).onclick=()=>select(i-1));
+el('examples').value=choices[0];
+loadExample();
+</script>
+</html>

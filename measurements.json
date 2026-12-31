@@ -1,0 +1,36 @@
+{
+  "seed": 314159,
+  "histories": 1000,
+  "summary": {
+    "zero": 359,
+    "positive": 165,
+    "impossible": 476,
+    "independentOnly": 4,
+    "understated": 1
+  },
+  "node": "v26.3.1",
+  "platform": "darwin",
+  "arch": "x64",
+  "oracleMs": [
+    52.377,
+    49.815,
+    49.444,
+    44.476,
+    52.183,
+    45.2,
+    59.569
+  ],
+  "solverMs": [
+    25.248,
+    43.684,
+    28.753,
+    22.449,
+    29.056,
+    26.85,
+    23.607
+  ],
+  "mediansMs": [
+    49.815,
+    26.85
+  ]
+}

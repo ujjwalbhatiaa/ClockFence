@@ -1,0 +1,31 @@
+{
+  "Clock conflict": [
+    {"client":"A","kind":"write","value":1,"start":1,"end":2},
+    {"client":"B","kind":"read","value":0,"start":10,"end":11},
+    {"client":"B","kind":"read","value":1,"start":11,"end":12},
+    {"client":"B","kind":"write","value":2,"start":13,"end":14},
+    {"client":"A","kind":"read","value":1,"start":22,"end":23}
+  ],
+  "Alternate order": [
+    {"client":"A","kind":"write","value":1,"start":1,"end":2},
+    {"client":"B","kind":"read","value":0,"start":10,"end":11},
+    {"client":"B","kind":"write","value":2,"start":13,"end":14},
+    {"client":"A","kind":"read","value":1,"start":22,"end":23}
+  ],
+  "Stale read": [
+    {"client":"A","kind":"write","value":1,"start":1,"end":2},
+    {"client":"B","kind":"read","value":0,"start":10,"end":11},
+    {"client":"A","kind":"write","value":2,"start":13,"end":14},
+    {"client":"B","kind":"read","value":2,"start":24,"end":25}
+  ],
+  "Overlapping operations": [
+    {"client":"P","kind":"write","value":2,"start":1,"end":12},
+    {"client":"Q","kind":"write","value":1,"start":4,"end":6},
+    {"client":"R","kind":"read","value":1,"start":5,"end":8},
+    {"client":"Q","kind":"read","value":2,"start":10,"end":14}
+  ],
+  "Unwritten value": [
+    {"client":"P","kind":"write","value":1,"start":3,"end":6},
+    {"client":"Q","kind":"read","value":9,"start":5,"end":10}
+  ]
+}

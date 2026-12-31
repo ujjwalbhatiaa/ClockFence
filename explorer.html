@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ClockFence • Trace explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:#142e32;font:16px/1.5 system-ui,sans-serif;--pine:#145f59;--fire:#ad401a;--line:#ced6d2}
+main{width:min(1080px,93%);margin:0 auto;padding:20px 0 36px}
+header,.row,nav,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:17px;border-bottom:1px solid var(--line)}
+b.brand{font-size:21px;letter-spacing:-.9px}b.brand:before{content:'◴';color:var(--fire);font-size:26px;margin-right:8px}
+small,.tag,button,select,output,textarea{font:13px/1.5 ui-monospace,monospace}
+.tag{font-size:12px;letter-spacing:1px;text-transform:uppercase}
+h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.055em;font-weight:620;line-height:1.1;margin:30px 0 9px}
+p{color:#456162;margin:0 0 18px}button,select{background:#fff;color:inherit;border:1px solid #95aca9;border-radius:7px;padding:9px 13px;cursor:pointer}
+button:hover,select:hover{border-color:#145f59}button[aria-pressed=true],#run{color:white;background:var(--pine)}
+nav{margin:20px 0 14px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article,section{background:#fff;border-radius:14px;border:1px solid var(--line);padding:20px}
+article{display:grid;gap:6px}strong{font-size:30px;color:var(--pine);letter-spacing:-1px}.bad{color:var(--fire)}
+small{display:block;color:#465f63}section{margin:14px 0}h2{font-size:19px;font-weight:620;letter-spacing:-.5px;margin:0}
+.controls{justify-content:start;gap:7px}svg{display:block;width:100%;min-width:600px}
+svg text{font:13px ui-monospace,monospace;fill:#28454c}.scroll{overflow-x:auto}
+input{width:100%;accent-color:var(--pine);margin:18px 0 9px}#note{margin:15px 0 0;border-left:3px solid #df8053;background:#faf3ea;padding:12px;color:#583324}
+#detail{display:block;margin-top:12px;font-size:14px;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+textarea{margin:10px 0;width:100%;min-height:225px;border-radius:8px;padding:12px;background:#102e33;color:#e3f0e9}
+summary{cursor:pointer;color:var(--pine);font-weight:600}
+footer{font-size:14px;color:#4b6767}#err{color:var(--fire)}
+@media(max-width:660px){.cards{grid-template-columns:1fr}article,section{padding:14px}strong{font-size:24px}header .tag{font-size:10px}.row{gap:6px}}
+</style>
+<main>
+<header><b class="brand">ClockFence</b><span class="tag">Distributed systems / Trace explorer</span></header>
+<h1>Can clock skew explain this read?</h1>
+<p>Replay one register, starting at zero. Compare a single correction per client with a separate timing allowance for each operation.</p>
+<nav><label>Example &nbsp;<select id="examples"></select></label><span class="tag" id="size"></span></nav>
+<div class="cards">
+<article><span class="tag">One offset per client</span><strong id="fixed"></strong><small id="fs"></small></article>
+<article><span class="tag">Independent windows</span><strong id="loose"></strong><small id="ls"></small></article>
+</div>
+<section>
+<div class="row"><h2>Operation timeline</h2><div class="controls">
+<button id="raw">Recorded</button><button id="rigid">Fixed</button><button id="free">Independent</button></div></div>
+<div class="scroll"><svg id="plot" role="img" aria-label="Operation intervals by client and time"></svg></div>
+<small>Dashed outline = recorded time · solid bar = selected interval · dot = chosen point · units in ms</small>
+<div id="player"><input id="step" type="range" min="1" value="1" aria-label="Replay step"><div class="row"><output id="event"></output><button id="next">Next step →</button></div></div>
+<div id="detail"></div>
+<p id="note"></p>
+</section>
+<section><details id="custom"><summary>Analyze your own JSON trace</summary>
+<p>Use integer milliseconds and sequential operations within each client. Keep the sample small. All analysis stays in this tab.</p>
+<textarea id="trace" spellcheck="false" aria-label="JSON trace"></textarea>
+<div class="row"><button id="run">Analyze trace</button><small id="err" role="alert"></small></div>
+</details></section>
+<footer>Minimum radius is the smallest ± allowance in whole milliseconds. A feasible order is one possible explanation. The actual clock offsets remain unknown. A search that runs out of states reports “Unknown”.</footer>
+</main>
+<script>
+/*ENGINE*/
+const examples=/*EXAMPLES*/{};
+const el=id=>document.getElementById(id);
+const choices=Object.keys(examples);
+let trace, results, selected, label;
+for(const name of choices) el('examples').add(new Option(name,name));
+el('examples').add(new Option('Custom trace','Custom'));
+function analyze(input,name) {
+  const pair=[false,true].map(independent=>ClockFence.solve(input,{independent,limit:15000}));
+  for(const r of pair) if(r.witness && !ClockFence.verify(input,r)) throw Error('Invalid certificate');
+  trace=input; label=name; results=pair;
+  el('size').textContent=trace.length+' operations / '+new Set(trace.map(o=>o.client)).size+' clients';
+  el('err').textContent='';
+  el('examples').value=name;
+  pair.forEach(({status,witness,stats},i)=>{
+    const title=el(i?'loose':'fixed');
+    title.textContent=status==='unknown'?'Unknown':!witness?'Impossible':witness.radius?'±'+witness.radius+' ms':'No shift needed';
+    title.className=witness?'':'bad';
+    el(i?'ls':'fs').textContent=stats.expanded+' states explored · '+(status==='unknown'?'limit reached':witness?'order verified':'no feasible order');
+  });
+  select(pair[0].witness?0:pair[1].witness?1:-1);
+}
+function select(mode) {
+  selected=mode;
+  ['raw','rigid','free'].forEach((id,i)=>el(id).setAttribute('aria-pressed',String(mode===i-1)));
+  el('step').max=trace.length;
+  el('step').value=1;
+  render();
+}
+function render(){
+  const r=results[selected], w=r?.witness;
+  const step=+el('step').value-1, current=w?.steps[step];
+  const rows=trace.map(o=>{
+    const shift=w?.offsets?.[o.client];
+    return [o.start+(shift??-(w?.radius||0)),o.end+(shift??(w?.radius||0))];
+  });
+  const low=Math.min(...rows.map(a=>a[0]),...trace.map(o=>o.start));
+  const high=Math.max(...rows.map(a=>a[1]),...trace.map(o=>o.end),low+1);
+  const x=t=>180+680*(t-low)/(high-low), height=trace.length*39+58;
+  const plot=el('plot');
+  plot.setAttribute('viewBox','0 0 900 '+height);
+  let svg='';
+  for(let j=0;j<=5;j++){
+    const t=low+(high-low)*j/5, v=x(t);
+    svg+='<path d="M'+v+' 29V'+(height-8)+'" stroke="#dae1df"/><text x="'+v+'" y="20" text-anchor="middle">'+Number(t.toFixed(1))+'</text>';
+  }
+  trace.forEach((o,i)=>{
+    const y=49+39*i, [a,b]=rows[i], color=o.kind==='read'?'#197369':'#c45b2d';
+    const k=w?.steps.findIndex(s=>s.index===i);
+    if(current?.index===i) svg+='<rect x="0" y="'+(y-17)+'" width="900" height="34" rx="7" fill="#e4f2ec"/>';
+    const text=o.client+'  '+(o.kind==='read'?'R':'W')+'('+o.value+')';
+    const box=(a,b,dy,h,style)=>'<rect x="'+x(a)+'" y="'+(y-dy)+'" width="'+Math.max(2,x(b)-x(a))+'" height="'+h+'" rx="3" '+style+'/>';
+    svg+='<text x="7" y="'+(y+4)+'" textLength="'+Math.min(155,text.length*8)+'" lengthAdjust="spacingAndGlyphs">'+text+'</text>';
+    svg+=box(o.start,o.end,12,24,'fill="none" stroke="#607778" stroke-dasharray="3 3"');
+    svg+=box(a,b,7,14,'fill="'+color+'" opacity="'+(!w||k<=step?1:0.28)+'"');
+    if(w && k<=step) svg+='<circle cx="'+x(w.steps[k].point)+'" cy="'+y+'" r="6" stroke="white" stroke-width="2" fill="#152e32"/>';
+  });
+  plot.innerHTML=svg;
+  el('player').hidden=!w;
+  el('detail').textContent=w?.offsets?'Offsets in ms   '+Object.entries(w.offsets).map(([c,t])=>c+' '+(t>0?'+':'')+t).join('   /   '):
+    w?'Each window expands by '+w.radius+' ms on both ends.':r?'Showing recorded times. No witness available.':'Recorded intervals before correction.';
+  if(current){
+    const op=trace[current.index];
+    el('event').textContent=(step+1)+' / '+trace.length+' · '+current.point+' ms · '+op.client+' '+op.kind+' '+op.value+' · register = '+op.value;
+    el('next').textContent=step+1===trace.length?'Restart ↺':'Next step →';
+  }
+  const notes={
+    'Clock conflict':'B must read 0 before A writes 1. Later A must still read 1 before B writes 2. Those requirements put B at least 8 ms behind A and at least 8 ms ahead. Try Alternate order to remove one read.',
+    'Alternate order':'Without B’s read of 1, B can write 2 before A writes 1. A relative shift of 11 ms makes those calls touch. Two integer offsets need a radius of 6 ms.',
+    'Stale read':'A moves forward by 4 ms and B moves back by 4 ms. The first read and write meet at 6 ms. Their order at the tie matters.',
+    'Overlapping operations':'The first write starts early but can take effect after the read of 1. Operation intervals overlap, so start order alone is misleading.',
+    'Unwritten value':'Nothing writes 9 and the initial value is 0. No timing adjustment can produce that read.'
+  };
+  el('note').textContent=notes[label]||'The solver preserves local program order. Switch models to see what changes under a different timing assumption.';
+}
+function loadExample(){
+  const key=el('examples').value;
+  if(key==='Custom'){el('custom').open=true;el('examples').value=label;el('trace').focus();return;}
+  el('trace').value=JSON.stringify(examples[key],null,2);
+  analyze(examples[key],key);
+}
+el('examples').onchange=loadExample;
+el('run').onclick=()=>{try{analyze(JSON.parse(el('trace').value),'Custom');}catch(e){el('err').textContent=e.message+' Previous results retained.';}};
+el('next').onclick=()=>{el('step').value=+el('step').value%trace.length+1;render();};
+el('step').oninput=render;
+['raw','rigid','free'].forEach((id,i)=>el(id).onclick=()=>select(i-1));
+el('examples').value=choices[0];
+loadExample();
+</script>
+</html>
